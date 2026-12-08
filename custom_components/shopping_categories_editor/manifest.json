@@ -1,9 +1,10 @@
 {
   "domain": "shopping_categories_editor",
   "name": "Shopping Categories Editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "codeowners": ["@fma965"],
   "config_flow": true,
+  "after_dependencies": ["shopping_list_catalog"],
   "dependencies": ["http", "frontend", "websocket_api"],
   "documentation": "https://github.com/fma965/ha-shopping-categories-editor",
   "integration_type": "service",

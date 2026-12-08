@@ -12,7 +12,7 @@
   body { font:15px system-ui,sans-serif; background:var(--bg); color:var(--fg); max-width:900px; margin:0 auto; padding:16px; }
   h1 { font-size:1.2rem; margin:0 0 12px; }
   .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; position:sticky; top:0; background:var(--bg); padding:8px 0; z-index:1; }
-  button, input[type=text] { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+  button, select, input[type=text] { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
   button { cursor:pointer; }
   button:hover:not(:disabled) { border-color:var(--accent); }
   button:disabled { opacity:.35; cursor:default; }
@@ -39,6 +39,8 @@
 <body>
 <h1>Shopping Categories Editor</h1>
 <div class="bar">
+  <select id="catalog" title="Catalog" hidden></select>
+  <button id="reload" hidden>Reload</button>
   <button id="open">Open…</button>
   <button id="paste">Paste JSON…</button>
   <button id="save" class="primary">Save / Download</button>
@@ -62,6 +64,9 @@
 let cats = [];
 let filename = "shopping_categories.json";
 const open = new Set();
+// Set when editing a Shopping List Catalog catalog: its sensor, and the revision a save must be based on.
+let catalogEntity = null;
+let revision = null;
 const $ = id => document.getElementById(id);
 const status = m => { $("status").textContent = m; };
 
@@ -80,6 +85,13 @@ function arrows(arr, i) {
   const dn = el("button", { textContent: "↓", disabled: i === arr.length - 1, onclick: e => { e.preventDefault(); swap(arr, i, 1); } });
   return [up, dn];
 }
+
+// Variants may be a comma-separated string, or a list of names and/or {name, image, icon, ...} objects.
+function variants(types) {
+  if (typeof types === "string") return types.split(",").map(s => s.trim()).filter(Boolean);
+  return Array.isArray(types) ? types : [];
+}
+const variantName = v => (typeof v === "string" ? v : v?.name ?? "");
 
 function render() {
   const root = $("cats");
@@ -110,8 +122,10 @@ function render() {
       const title = el("input", { type: "text", value: it.title ?? "", oninput: () => { it.title = title.value; } });
       const icon = el("input", { type: "text", className: "icon", value: it.off_icon ?? "", oninput: () => { it.off_icon = icon.value; img.src = iconUrl(icon.value); } });
       const color = el("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(it.on_color) ? it.on_color : "#888888", oninput: () => { it.on_color = color.value; } });
-      const types = el("input", { type: "text", className: "types", value: (it.types || []).join(", "), oninput: () => {
-        const t = types.value.split(",").map(s => s.trim()).filter(Boolean);
+      // Remember the variants as loaded, so retyping a name keeps its image, icon and other settings.
+      const known = new Map(variants(it.types).map(v => [variantName(v), v]));
+      const types = el("input", { type: "text", className: "types", value: variants(it.types).map(variantName).join(", "), oninput: () => {
+        const t = types.value.split(",").map(s => s.trim()).filter(Boolean).map(n => known.get(n) ?? n);
         if (t.length) it.types = t; else delete it.types;
       }});
       const rm = el("button", { textContent: "✕", className: "del", onclick: () => { cat.items.splice(ii, 1); render(); } });
@@ -137,7 +151,9 @@ function render() {
 }
 
 function load(text) {
-  const data = JSON.parse(text);
+  let data = JSON.parse(text);
+  // Accept the catalog sensor's attributes, where the categories sit under a "catalog" key.
+  if (data?.catalog && !Array.isArray(data.catalog) && typeof data.catalog === "object") data = data.catalog;
   if (!data || Array.isArray(data) || typeof data !== "object") throw new Error("Expected a JSON object of categories");
   cats = Object.entries(data).map(([name, items]) => {
     if (!Array.isArray(items)) throw new Error(`"${name}" is not a list`);
@@ -188,9 +204,18 @@ $("save").onclick = async () => {
   const hass = getHass();
   if (hass) {
     try {
-      await hass.callWS({ type: "shopping_categories_editor/save", data: out });
+      if (catalogEntity) {
+        const res = await hass.callWS({ type: "shopping_list_catalog/save", entity_id: catalogEntity, catalog: out, revision });
+        revision = res.revision;
+      } else {
+        await hass.callWS({ type: "shopping_categories_editor/save", data: out });
+      }
       status("Saved to Home Assistant");
-    } catch (err) { status("Save failed: " + (err.message || JSON.stringify(err))); }
+    } catch (err) {
+      status(err.code === "conflict"
+        ? "Not saved: the catalog changed elsewhere. Reload to get the latest, then redo your edits."
+        : "Save failed: " + (err.message || JSON.stringify(err)));
+    }
     return;
   }
   const blob = new Blob([JSON.stringify(out, null, 1) + "\n"], { type: "application/json" });
@@ -200,14 +225,42 @@ $("save").onclick = async () => {
   status(`Saved ${filename}`);
 };
 
+// Catalog sensors of the Shopping List Catalog integration (not its "suggestions" sensors, which have "items").
+function catalogEntities(hass) {
+  return Object.keys(hass.states).filter(id =>
+    hass.entities?.[id]?.platform === "shopping_list_catalog" && !("items" in hass.states[id].attributes)).sort();
+}
+
+async function loadFromHass() {
+  const hass = getHass();
+  try {
+    if (!catalogEntity) {
+      load(JSON.stringify(await hass.callWS({ type: "shopping_categories_editor/get" })));
+      return;
+    }
+    // Never leave another catalog on screen: a save would write it into this one.
+    cats = []; revision = null; render();
+    const res = await hass.callWS({ type: "shopping_list_catalog/get", entity_id: catalogEntity });
+    if (res.error) { status("Load failed: " + res.error); return; }
+    revision = res.revision;
+    load(JSON.stringify(res.catalog));
+  } catch (err) { status("Load failed: " + (err.message || JSON.stringify(err))); }
+}
+
 render();
-(async () => {
+(() => {
   const hass = getHass();
   if (!hass) return;
   $("save").textContent = "Save to Home Assistant";
-  try {
-    load(JSON.stringify(await hass.callWS({ type: "shopping_categories_editor/get" })));
-  } catch (err) { status("Load failed: " + (err.message || JSON.stringify(err))); }
+  $("reload").hidden = false;
+  $("reload").onclick = loadFromHass;
+  const ids = catalogEntities(hass);
+  catalogEntity = ids[0] ?? null;
+  const select = $("catalog");
+  select.append(...ids.map(id => el("option", { value: id, textContent: hass.states[id].attributes.friendly_name || id })));
+  select.hidden = ids.length < 2;
+  select.onchange = () => { catalogEntity = select.value; loadFromHass(); };
+  loadFromHass();
 })();
 </script>
 </body>
