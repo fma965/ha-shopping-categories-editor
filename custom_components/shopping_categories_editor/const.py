@@ -1,6 +1,7 @@
 """Constants for Shopping Categories Editor."""
 
 DOMAIN = "shopping_categories_editor"
+CATALOG_DOMAIN = "shopping_list_catalog"
 CONF_FILE_PATH = "file_path"
 DEFAULT_FILE_PATH = "shopping_items.json"
 SIGNAL_UPDATED = f"{DOMAIN}_updated"

@@ -7,6 +7,18 @@ It adds an admin-only **Shopping editor** item to the sidebar where you can add,
 delete categories and items, pick colours and icons, and edit variant "types", then save straight
 back to the JSON file in your config directory.
 
+## With Shopping List Catalog
+
+If you use [Shopping List Catalog](https://github.com/eyalgal/ha-shopping-list-catalog), the editor edits its catalogs.
+Add this integration after it: there is no file path to enter and no second sensor. Your cards stay as they are
+(`catalog_entity: sensor.shopping_catalog_<name>`, `catalog_attribute: catalog`).
+
+- With more than one catalog, pick it from the list at the top.
+- Saving goes through Shopping List Catalog, which refuses to overwrite a change made elsewhere since you loaded it.
+- The JSON file has no parent key: categories are at the top level. `catalog` is only the sensor's attribute.
+
+The rest of this page describes using the editor on its own, without Shopping List Catalog.
+
 ## What it does
 
 - Edits a file shaped like this (the format the card's `catalog_entity` expects):

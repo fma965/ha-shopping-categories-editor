@@ -9,7 +9,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 
-from .const import CONF_FILE_PATH, DEFAULT_FILE_PATH, DOMAIN
+from .const import CATALOG_DOMAIN, CONF_FILE_PATH, DEFAULT_FILE_PATH, DOMAIN
 
 
 def _check_file(path: str) -> str | None:
@@ -30,6 +30,9 @@ class ShoppingCategoriesEditorConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
+        # Shopping List Catalog owns the files and sensors, so there is nothing to ask.
+        if self.hass.config_entries.async_entries(CATALOG_DOMAIN):
+            return self.async_create_entry(title="Shopping Categories Editor", data={})
         errors: dict[str, str] = {}
         if user_input is not None:
             full = self.hass.config.path(user_input[CONF_FILE_PATH])

@@ -43,7 +43,7 @@ def _write(path: str, data: dict) -> None:
 
 def _path(hass: HomeAssistant) -> str | None:
     entries = hass.config_entries.async_entries(DOMAIN)
-    if not entries:
+    if not entries or CONF_FILE_PATH not in entries[0].data:
         return None
     return hass.config.path(entries[0].data[CONF_FILE_PATH])
 
@@ -102,10 +102,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         require_admin=True,
         update=True,
     )
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    # Without a file path the editor only edits Shopping List Catalog's catalogs, which have their own sensors.
+    if CONF_FILE_PATH in entry.data:
+        await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
+    if CONF_FILE_PATH not in entry.data:
+        return True
     return await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR])
